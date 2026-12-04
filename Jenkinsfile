@@ -9,7 +9,7 @@ pipeline {
         stage('Check files') {
             steps {
                 sh 'test -f Dockerfile'
-                sh 'test -d site'
+                sh 'test -f site/index.html'
             }
         }
 
@@ -21,7 +21,15 @@ pipeline {
 
         stage('Test') {
             steps {
-                sh 'docker run --rm web-ci-jenkins:${BUILD_NUMBER} nginx -t'
+                sh '''
+                    docker run --rm web-ci-jenkins:${BUILD_NUMBER} nginx -t
+
+                    docker run -d --name web-ci-test-${BUILD_NUMBER} web-ci-jenkins:${BUILD_NUMBER}
+
+                    sleep 3
+
+                    docker exec web-ci-test-${BUILD_NUMBER} wget -qO- http://127.0.0.1:80/
+                '''
             }
         }
     }
@@ -29,6 +37,7 @@ pipeline {
     post {
         always {
             echo "Виконавець: ${env.OWNER}"
+            sh 'docker rm -f web-ci-test-${BUILD_NUMBER} || true'
             sh 'docker image rm web-ci-jenkins:${BUILD_NUMBER} || true'
         }
 
