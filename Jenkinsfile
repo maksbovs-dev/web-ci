@@ -1,52 +1,48 @@
 pipeline {
     agent any
-
-    environment {
-        OWNER = 'Бовсуновський'
+    triggers {
+        pollSCM('H/2 * * * *')
     }
-
     stages {
-        stage('Check files') {
+        stage('Перевірка файлів') {
             steps {
                 sh 'test -f Dockerfile'
-                sh 'test -f site/index.html'
+                sh 'grep -q "<h1>" site/index.html'
             }
         }
-
-        stage('Build') {
+        stage('Збирання образу') {
             steps {
-                sh 'docker build -t web-ci-jenkins:${BUILD_NUMBER} .'
+                sh 'docker build -t web-ci:$BUILD_NUMBER .'
             }
         }
-
-        stage('Test') {
+        stage('Тест') {
+            steps {
+                sh 'docker run -d --name test-$BUILD_NUMBER web-ci:$BUILD_NUMBER'
+                sh 'sleep 2'
+                sh 'docker exec test-$BUILD_NUMBER wget -qO- http://localhost | grep "<h1>"'
+                echo 'SITE OK'
+            }
+        }
+        stage('Деплой') {
             steps {
                 sh '''
-                    docker run --rm web-ci-jenkins:${BUILD_NUMBER} nginx -t
-
-                    docker run -d --name web-ci-test-${BUILD_NUMBER} web-ci-jenkins:${BUILD_NUMBER}
-
-                    sleep 3
-
-                    docker exec web-ci-test-${BUILD_NUMBER} wget -qO- http://127.0.0.1:80/
+                    docker rm -f web-prod || true
+                    docker run -d --name web-prod --restart unless-stopped -p 8700:80 web-ci:$BUILD_NUMBER
+                    sleep 2
+                    COMMIT=$(git rev-parse --short=8 HEAD)
+                    INFO="deployed-by=Jenkins owner=$OWNER build=$BUILD_NUMBER commit=$COMMIT"
+                    docker exec web-prod sh -c "echo $INFO > /usr/share/nginx/html/info.txt"
                 '''
+                echo 'DEPLOY OK'
             }
         }
     }
-
     post {
         always {
-            echo "Виконавець: ${env.OWNER}"
-            sh 'docker rm -f web-ci-test-${BUILD_NUMBER} || true'
-            sh 'docker image rm web-ci-jenkins:${BUILD_NUMBER} || true'
-        }
-
-        success {
-            echo 'Build successful!'
-        }
-
-        failure {
-            echo 'Build failed!'
+            sh 'docker rm -f test-$BUILD_NUMBER || true'
+            script {
+                currentBuild.description = "OWNER: ${env.OWNER}"
+            }
         }
     }
 }
